@@ -1,74 +1,78 @@
-// Planik — entry point: screens, bottom navigation, lifecycle.
-import { $, haptic } from './util.js';
-import { getState, eventById } from './store.js';
-import { ui } from './icons.js';
-import { mountHome, render as renderHome } from './calendar.js';
-import { mountTrackers, renderTrackers } from './trackers.js';
-import { mountPulse, renderPulse } from './pulse.js';
-import { mountProfile, renderProfile } from './profile.js';
-import { mountMoney, renderMoney, moneyHasData, moneySlides } from './money.js';
-import { setExtraData, setExtraSlides } from './stories.js';
+// Bud 1.0 — entry: tabs, quick add, lifecycle.
+import * as C from './calc.js';
+import { load, save, hadLoadError, VER } from './store.js';
+import { $, $$, ic, sheet, closeSheets, haptic, toast, plainC } from './ui.js';
+import { stk } from './stickers.js';
+import { face } from './cast.js';
+import { renderToday } from './today.js';
+import { renderPlan, openDay, openAutoplan } from './schedule.js';
+import { renderMoney, openSpend, openGig } from './money.js';
+import { renderMe, openSleep, applyTheme } from './me.js';
+import { startOnboarding, restoreScreen } from './onboarding.js';
 import { maybeWhatsNew } from './whatsnew.js';
-import { wheelSlide, openWheelEdit } from './wheel.js';
-import { runOnboarding } from './onboarding.js';
-import { openEventForm, openEvent, liveTick } from './events.js';
-import { tick } from './notify.js';
-import { closeAllSheets } from './ui.js';
-import { reduceMotion } from './util.js';
-import { applyTheme } from './profile.js';
+import { updateBadge, armLocal, queueSync, syncPush } from './notify.js';
 
 const TABS = [
-  { id: 'home', label: 'Календар', icon: 'calendar', render: () => renderHome() },
-  { id: 'trackers', label: 'Трекери', icon: 'tracker', render: () => renderTrackers() },
-  { id: 'money', label: 'Гроші', icon: 'wallet', render: () => renderMoney() },
-  { id: 'pulse', label: 'Пульс', icon: 'pulse', render: () => renderPulse() },
-  // profile has no tab: it opens from the avatar on the home screen
-  { id: 'profile', label: 'Профіль', icon: 'user', render: () => renderProfile(), hidden: true }
+  { id: 'today', label: 'Сьогодні', icon: 'home', render: renderToday },
+  { id: 'plan', label: 'Графік', icon: 'cal', render: renderPlan },
+  { id: 'money', label: 'Гроші', icon: 'coin', render: renderMoney },
+  { id: 'me', label: 'Я', icon: 'me', render: renderMe }
 ];
-let current = 'home';
+let cur = 'today';
 
-function shell() {
-  const app = $('#app');
-  app.innerHTML = `
-    ${TABS.map((t) => `<main class="screen" id="s-${t.id}" ${t.id === current ? '' : 'hidden'}></main>`).join('')}
-    <nav class="nav" aria-label="Розділи">
-      <span class="nav-ind" aria-hidden="true"></span>
-      ${tabBtn(TABS[0])}${tabBtn(TABS[1])}
-      <button class="nav-add" id="navAdd" aria-label="Додати план">${ui('plus')}</button>
-      ${tabBtn(TABS[2])}${tabBtn(TABS[3])}
-    </nav>`;
-  mountHome($('#s-home'));
-  mountTrackers($('#s-trackers'));
-  mountPulse($('#s-pulse'));
-  mountMoney($('#s-money'));
-  mountProfile($('#s-profile'), { restartOnboarding: () => runOnboarding(() => refresh()) });
+export function go(tab, opts = {}) {
+  if (!TABS.find((t) => t.id === tab)) tab = 'today';
+  const prev = cur;
+  cur = tab;
+  $$('.screen').forEach((s) => { s.hidden = s.id !== 's-' + tab; });
+  $$('.tab').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+  refresh();
+  if (!opts.keepScroll) window.scrollTo(0, 0);
+  moveInd(prev !== tab, prev);
+}
+export function refresh() {
+  const t = TABS.find((x) => x.id === cur);
+  t.render($('#s-' + cur));
+  updateBadge();
+}
+window.addEventListener('bud:refresh', refresh);
+window.addEventListener('bud:go', (e) => go(e.detail));
 
-  $('.nav').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab]');
-    if (t) switchTab(t.dataset.tab, { dir: Math.sign(NAV.indexOf(t.dataset.tab) - NAV.indexOf(current)) });
-  });
-  $('#navAdd').addEventListener('click', () => {
-    haptic(10);
-    openEventForm({ onSaved: refresh });
-  });
-  requestAnimationFrame(() => moveIndicator(current, false));
-  window.addEventListener('resize', () => moveIndicator(current, false));
+/** route a deep link like ./#day=2026-11-12, ./#tab=money, ./#plan=w */
+export function openUrl(u) {
+  const h = String(u || '').split('#')[1] || '';
+  const [k, v] = h.split('=');
+  closeSheets();
+  if (k === 'day' && v) { go('plan'); setTimeout(() => openDay(v), 120); }
+  else if (k === 'tab') go(v);
+  else if (k === 'plan') { go('plan'); setTimeout(() => openAutoplan(v), 120); }
+  else go('today');
 }
 
-const tabBtn = (t) => `<button class="nav-tab" data-tab="${t.id}" ${t.id === current ? 'aria-current="page"' : ''}>${ui(t.icon)}<span>${t.label}</span></button>`;
+function shell() {
+  $('#app').innerHTML = `${TABS.map((t) => `<main class="screen" id="s-${t.id}" hidden></main>`).join('')}
+  <nav class="nav" aria-label="Розділи"><span class="nav-ind" aria-hidden="true"></span>
+    ${TABS.slice(0, 2).map(tabBtn).join('')}<button class="nav-add" id="add" aria-label="Додати">${ic('plus')}</button>${TABS.slice(2).map(tabBtn).join('')}
+  </nav>`;
+  $('.nav').addEventListener('click', (e) => {
+    const b = e.target.closest('.tab');
+    if (b) { haptic(); if (b.dataset.tab === cur) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; } go(b.dataset.tab); }
+  });
+  $('#add').onclick = quickAdd;
+  addEventListener('resize', () => moveInd(false));
+  requestAnimationFrame(() => moveInd(false));
+}
+const tabBtn = (t) => `<button class="tab" data-tab="${t.id}" aria-current="false">${ic(t.icon)}<span>${t.label}</span></button>`;
 
-function moveIndicator(id, animate = true, fromId) {
-  const nav = $('.nav'), ind = $('.nav-ind'), tab = nav.querySelector(`[data-tab="${id}"]`);
-  ind.style.opacity = tab ? '' : '0';
-  if (!tab) return;
-  const n = nav.getBoundingClientRect(), r = tab.getBoundingClientRect();
-  const left = r.left - n.left + 3, right = n.right - r.right + 3;
-  const order = TABS.map((t) => t.id);
-  if (!nav.querySelector(`[data-tab="${fromId}"]`)) animate = false;
-  const goingRight = order.indexOf(id) > order.indexOf(fromId);
+/** liquid-glass indicator: the leading edge moves first, the trailing edge catches up — it stretches like a drop */
+function moveInd(animate, from) {
+  const nav = $('.nav'), b = nav.querySelector(`.tab[data-tab="${cur}"]`), ind = $('.nav-ind');
+  if (!b) return;
+  const n = nav.getBoundingClientRect(), r = b.getBoundingClientRect();
+  const left = r.left - n.left + 2, right = n.right - r.right + 2;
+  const order = TABS.map((t) => t.id), toRight = order.indexOf(cur) > order.indexOf(from);
   if (animate) {
-    // leading edge moves first, trailing edge catches up — it stretches like a drop
-    ind.style.transition = goingRight
+    ind.style.transition = toRight
       ? 'right .34s cubic-bezier(.3,1.35,.5,1), left .5s cubic-bezier(.45,1.25,.45,1) .07s'
       : 'left .34s cubic-bezier(.3,1.35,.5,1), right .5s cubic-bezier(.45,1.25,.45,1) .07s';
     ind.classList.remove('squish'); void ind.offsetWidth; ind.classList.add('squish');
@@ -77,114 +81,81 @@ function moveIndicator(id, animate = true, fromId) {
   ind.style.right = right + 'px';
 }
 
-/* ---------- swipe left / right to move between the menu sections ---------- */
-const NAV = ['home', 'trackers', 'money', 'pulse'];
-// places where a horizontal swipe already means something else
-const OWN_SWIPE = '.cal, .chips.scroll, .mood-row, .sx-row, .swr, .wd-pick, .jars-row, .wheel-edit, input, textarea, .nav, .seg';
-function bindTabSwipe() {
-  let x0 = null, y0 = 0, t0 = 0;
-  document.addEventListener('touchstart', (e) => {
-    x0 = null;
-    if (e.touches.length !== 1) return;
-    if (document.querySelector('.sheet.on, .sx, .ob, .menu')) return;
-    const t = e.touches[0];
-    // leave the screen edges to the system
-    if (t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
-    if (e.target.closest(OWN_SWIPE)) return;
-    x0 = t.clientX; y0 = t.clientY; t0 = Date.now();
-  }, { passive: true });
-  document.addEventListener('touchend', (e) => {
-    if (x0 === null) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - x0, dy = t.clientY - y0;
-    x0 = null;
-    if (Date.now() - t0 > 700 || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
-    if (current === 'profile') { if (dx > 0) switchTab('home', { dir: -1 }); return; }
-    const i = NAV.indexOf(current) + (dx < 0 ? 1 : -1);
-    if (i >= 0 && i < NAV.length) switchTab(NAV[i], { dir: dx < 0 ? 1 : -1 });
-  }, { passive: true });
-}
-
-function switchTab(id, { silent = false, dir = 0 } = {}) {
-  if (id === current) {
-    if (id === 'home') { import('./calendar.js').then((m) => m.goToday()); }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    return;
-  }
-  const from = current;
-  current = id;
-  if (!silent) haptic(8);
-  document.querySelectorAll('.nav-tab').forEach((b) => {
-    if (b.dataset.tab === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+/* ---------- the + button ---------- */
+function quickAdd() {
+  haptic(12);
+  const k = C.TK;
+  const s = sheet({
+    title: 'Додати', cls: 'quick',
+    html: `<div class="qa">
+      <button class="qa-t mint" data-q="shift">${stk('shift')}<b>Зміну</b><span>на сьогодні чи будь-який день</span><span class="peek">${face({ shape: 'squircle', color: 'orange', mood: 'happy' })}</span></button>
+      <button class="qa-t sky" data-q="sleep">${stk('moon')}<b>Сон</b><span>як спалось минулої ночі</span><span class="peek">${face({ shape: 'blob', color: 'sky', mood: 'sleepy' })}</span></button>
+      <button class="qa-t lime" data-q="spend">${stk('bag')}<b>Витрату</b><span>щоб бачити, скільки лишається</span><span class="peek">${face({ shape: 'circle', color: 'lime', mood: 'calm' })}</span></button>
+      <button class="qa-t pink" data-q="gig">${stk('gift')}<b>Підробіток</b><span>разова оплата поза графіком</span><span class="peek">${face({ shape: 'flower', color: 'pink', mood: 'up' })}</span></button>
+    </div><button class="btn white wide" data-q="plan">${ic('magic')}Скласти план змін</button>`,
+    onMount(x) {
+      x.body.onclick = (e) => {
+        const b = e.target.closest('[data-q]'); if (!b) return;
+        x.close();
+        const q = b.dataset.q;
+        setTimeout(() => {
+          if (q === 'shift') openDay(k, { addShift: true });
+          if (q === 'sleep') openSleep(k);
+          if (q === 'spend') openSpend();
+          if (q === 'gig') openGig();
+          if (q === 'plan') { go('plan'); openAutoplan(); }
+        }, 180);
+      };
+    }
   });
-  TABS.forEach((t) => { $('#s-' + t.id).hidden = t.id !== id; });
-  TABS.find((t) => t.id === id).render();
-  const scr = $('#s-' + id);
-  if (dir && !reduceMotion()) { scr.classList.remove('in-l', 'in-r'); void scr.offsetWidth; scr.classList.add(dir > 0 ? 'in-r' : 'in-l'); }
-  window.scrollTo({ top: 0 });
-  moveIndicator(id, true, from);
+  return s;
 }
 
-export function refresh() {
-  TABS.find((t) => t.id === current).render();
-}
-
-function openFromHash() {
-  const m = location.hash.match(/event=([\w-]+)/);
-  if (m && eventById(m[1])) {
-    history.replaceState(null, '', location.pathname);
-    switchTab('home', { silent: true });
-    setTimeout(() => openEvent(m[1], null, refresh), 300);
-  } else if (location.hash === '#wheel') {
-    history.replaceState(null, '', location.pathname);
-    switchTab('pulse', { silent: true });
-    setTimeout(() => openWheelEdit(refresh), 300);
-  }
-}
-
-function registerSW() {
-  if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
-    // look for a new version every time Planik comes back to the screen
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+/* ---------- service worker & updates ----------
+   iOS keeps a home-screen app alive in the background and rarely re-checks sw.js,
+   so Bud asks for updates itself every time it comes back to the screen.
+   A new version installs quietly and reloads when no sheet is open. */
+let REG = null;
+function sw() {
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    REG = reg;
+    const take = (w) => w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) w.postMessage('skipWaiting'); });
+    if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage('skipWaiting');
+    reg.addEventListener('updatefound', () => take(reg.installing));
   }).catch(() => {});
-  // a new version took over: reload, but never in the middle of filling something in
-  let pending = false;
-  const busy = () => !!document.querySelector('.sheet.on, .sx, .ob');
-  const reloadWhenFree = () => {
-    if (!pending) return;
-    if (busy()) return setTimeout(reloadWhenFree, 1500);
-    pending = false; location.reload();
+  let done = false;
+  const reload = () => {
+    if (done) return;
+    if (document.documentElement.classList.contains('locked') && !document.hidden) { setTimeout(reload, 1500); return; }
+    done = true; location.reload();
   };
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!pending) { pending = true; reloadWhenFree(); } });
-  navigator.serviceWorker.addEventListener('message', (e) => {
-    const d = e.data && e.data.open;
-    if (d && d.eventId) { closeAllSheets(); switchTab('home', { silent: true }); openEvent(d.eventId, d.date, refresh); }
-    else if (d && d.wheel) { closeAllSheets(); switchTab('pulse', { silent: true }); openWheelEdit(refresh); }
-  });
+  navigator.serviceWorker.addEventListener('controllerchange', reload);
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.open) openUrl(e.data.open); });
 }
+export const checkUpdate = () => { try { REG && REG.update(); } catch (e) { /* offline */ } };
 
+/* ---------- start ---------- */
 function start() {
+  plainC();
+  const S = load();
   applyTheme();
   shell();
-  const st = getState();
-  refresh();
-  setExtraData(moneyHasData);
-  setExtraSlides((p) => [...moneySlides(p), wheelSlide(p)].filter(Boolean));
-  if (!st.user.onboarded) runOnboarding(() => refresh());
-  else setTimeout(maybeWhatsNew, 600);
-  openFromHash();
-  tick(refresh);
-  setInterval(() => tick(refresh), 30000);
-  // the progress line on running events moves every 20 s
-  setInterval(() => { if (!document.hidden) liveTick(refresh); }, 20000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) liveTick(refresh); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(refresh); refresh(); } });
-  window.addEventListener('hashchange', openFromHash);
-  window.addEventListener('planik:tab', (e) => switchTab(e.detail));
-  window.addEventListener('planik:refresh', () => refresh());
-  registerSW();
-  bindTabSwipe();
+  if (hadLoadError()) { restoreScreen(true); return; }
+  if (!S.onb) { go('today'); startOnboarding(() => { go('today'); syncPush(true); }); }
+  else {
+    go('today');
+    if (location.hash) openUrl(location.hash);
+    setTimeout(() => maybeWhatsNew(), 600);
+  }
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* ignore */ }
+  armLocal(); syncPush();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    C.syncToday(); refresh(); armLocal(); syncPush(); checkUpdate();
+  });
+  // every change: reschedule reminders a moment later
+  import('./store.js').then((m) => m.subscribe(() => { queueSync(); armLocal(); }));
+  sw();
 }
-
 start();
