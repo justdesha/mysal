@@ -1,107 +1,107 @@
-// «Що нового» — full-screen stories with a before → after picture for every change.
-// Each version has its own deck. People see every deck newer than the one they saw last
-// (after updating, and after restoring a backup made on an older version).
-import * as C from './calc.js';
-import { save, VER } from './store.js';
-import { ic, haptic } from './ui.js';
-import { face, bud, cluster, moodFace } from './cast.js';
-import { pushUrl } from './notify.js';
+// "Що нового": after every update, a short story deck about what changed,
+// with small visuals and a mini how-to for new features.
+import { getState, update } from './store.js';
+import { VERSION } from './profile.js';
+import { playDeck } from './stories.js';
+import { moodFace, MOODS } from './moods.js';
+import { sticker, ui } from './icons.js';
+import { wheelSvg } from './wheel.js';
+import { openOracle } from './oracle.js';
 
-const BA = (before, after) => `<div class="wn-ba"><div class="wn-b"><span class="wn-tag">було</span>${before}</div><span class="wn-arrow">${ic('right')}</span><div class="wn-a"><span class="wn-tag">стало</span>${after}</div></div>`;
+const LOGO_OLD = '<svg viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#0F4A37"/><rect x="282" y="232" width="168" height="580" rx="84" fill="#D4F46A"/><path d="M430 232 A218 218 0 0 1 430 668 Z" fill="#F5922F"/><circle cx="528" cy="410" r="27" fill="#161513"/><path d="M520 500 q56 56 112 0" fill="none" stroke="#161513" stroke-width="26" stroke-linecap="round"/></svg>';
+export const LOGO = '<svg viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" fill="#F47742"/><rect x="196" y="250" width="632" height="560" rx="120" fill="#FFFFFF"/><path d="M196 370a120 120 0 0 1 120-120h392a120 120 0 0 1 120 120v70H196z" fill="#2D4FC5"/><rect x="340" y="178" width="70" height="150" rx="35" fill="#161513"/><rect x="614" y="178" width="70" height="150" rx="35" fill="#161513"/><path d="M300 724a212 212 0 0 1 424 0z" fill="#F4D58A"/><circle cx="440" cy="628" r="24" fill="#161513"/><circle cx="584" cy="628" r="24" fill="#161513"/><path d="M474 676q38 32 76 0" fill="none" stroke="#161513" stroke-width="22" stroke-linecap="round"/></svg>';
 
+/** decks per version; each slide: { bg, html } */
 const DECKS = {
-  '1.0.0': () => {
-    const push = !!pushUrl();
-    return [
-      { bg: 'lime', html: `<p class="wn-k">структура</p><h2 class="wn-h">Чотири розділи замість лабіринту</h2>
-        ${BA(`<div class="mock clutter">${'<i></i>'.repeat(9)}</div><small>5 вкладок, меню з 13 пунктів, 9 блоків на огляді</small>`,
-          `<div class="mock four"><i class="mint"></i><i class="lime"></i><i class="sky"></i><i class="pink"></i></div><small>Сьогодні · Графік · Гроші · Я, рідкісне — у «Більше»</small>`)}` },
-      { bg: 'sky', html: `<p class="wn-k">сповіщення</p><h2 class="wn-h">Нагадування, навіть коли Bud закритий</h2>
-        ${BA(`<div class="mock badge"><span>Bud</span><b>3</b></div><small>лише число на іконці</small>`,
-          `<div class="mock banner"><b>Зміна о 08:00</b><span>Готель · до 16:30</span></div><small>перед зміною, коли лягати, виплата, платежі</small>`)}
-        ${push ? '' : '<p class="wn-t sm">Запрацює, щойно підключимо сервер сповіщень. До того — коли Bud відкритий.</p>'}` },
-      { bg: 'yellow', html: `<p class="wn-k">автоплан</p><h2 class="wn-h">План змін під твій ритм</h2>
-        ${BA(`<div class="mock days">${'<i></i>'.repeat(7)}</div><small>зміни розкидались лише під ціль</small>`,
-          `<div class="mock chipsm"><span>Зранку</span><span>Сб · Нд вільні</span><span>≤ 4 поспіль</span></div><small>коли комфортно, які дні вільні, скільки днів поспіль</small>`)}` },
-      { bg: 'pink', html: `<p class="wn-k">виправлено</p><h2 class="wn-h">Точніші розрахунки</h2>
-        <ul class="wn-list"><li>Лікарняні з редукцією за чеськими правилами 2026 року — раніше виходили завищеними.</li>
-        <li>Поріг страхування DPP — за кожен місяць окремо (12 000 Kc, з 2027 — 12 500 Kc).</li>
-        <li>Лікарняні на новій роботі більше не занижені.</li>
-        <li>«Ціль закрита» — лише коли гроші справді зароблені.</li>
-        <li>Сон усюди рахується за ті самі 14 днів.</li></ul>` }
-    ];
-  },
-  '1.0.1': () => [
-    { bg: 'lilac', html: `<p class="wn-k">новий вигляд</p><h2 class="wn-h">Знайомся з компанією</h2>
-      ${BA(`<div class="mock oldbud"><i></i></div><small>один мультяшний бадді</small>`,
-        `<div class="mock newcast">${face({ shape: 'circle', color: 'grape', mood: 'happy', hair: 'curl' })}${face({ shape: 'bolt', color: 'sun', mood: 'up' })}${face({ shape: 'flower', color: 'pink', mood: 'calm' })}</div><small>градієнтні персонажі, які показують твій стан</small>`)}` },
-    { bg: 'orange', html: `<p class="wn-k">щодня</p><h2 class="wn-h">«Як ти сьогодні?»</h2>
-      ${BA(`<div class="mock lines"><i></i><i></i><i></i></div><small>Bud знав лише про зміни й сон</small>`,
-        `<div class="mock moods">${moodFace('up')}${moodFace('calm')}${moodFace('tired')}</div><small>один дотик — і настрій іде в баланс і календар настрою</small>`)}` },
-    { bg: 'sky', html: `<p class="wn-k">меню</p><h2 class="wn-h">Скляне меню і компактний плюс</h2>
-      ${BA(`<div class="mock oldnav"><i></i></div><small>темна смуга й великий плюс</small>`,
-        `<div class="mock newnav"><i></i></div><small>прозоре скло, виділення перетікає між вкладками</small>`)}` }
-  ],
-  '1.0.2': () => [
-    { bg: 'sky', html: `<p class="wn-k">панелі</p><h2 class="wn-h">Панелі під розмір</h2>
-      ${BA(`<div class="mock shold"><i><b></b><b></b></i></div><small>займали весь екран, знизу — порожньо</small>`,
-        `<div class="mock shnew"><i><b></b><b></b></i></div><small>висота — за вмістом, видно, що позаду</small>`)}` },
-    { bg: 'pink', html: `<p class="wn-k">витрати</p><h2 class="wn-h">Витрату можна змінити</h2>
-      ${BA(`<div class="mock swold"><i></i><b>${ic('trash')}</b></div><small>лише кнопка-кошик у кожному рядку</small>`,
-        `<div class="mock swnew"><i></i><b>${ic('trash')}Видалити</b></div><small>торкнись — зміни суму чи день; свайп ліворуч — видалити</small>`)}` },
-    { bg: 'lime', html: `<p class="wn-k">дрібниці</p><h2 class="wn-h">Ще трохи</h2>
-      <ul class="wn-list"><li>Крони тепер пишуться «Kc», без гачка: так шрифт не ламається.</li>
-      <li>Панель піднімається над клавіатурою, поля не ховаються.</li>
-      <li>Bud оновлюється сам, щойно ти його відкриваєш.</li></ul>` }
+  '1.2.0': () => [
+    { bg: 'cobalt', html: `
+      <div class="sx-top"><span class="sx-word">planik</span></div>
+      <div class="sx-mid"><p class="sx-kicker">оновлення 1.2</p><h2 class="sx-hero" style="color:var(--butter)">Що нового</h2>
+        <p class="sx-text">Нові кольори, гроші, настрій і повтор за днями тижня. Тапай праворуч, щоб гортати.</p></div>
+      <span class="sx-halves" aria-hidden="true"><i></i><i></i></span>` },
+    { bg: 'butter', html: `
+      <div class="sx-mid"><p class="sx-kicker">вигляд</p><h2 class="sx-h">Нова палітра й іконка</h2>
+        <div class="wn-ba"><div class="wn-b"><span>було</span><div class="wn-icon">${LOGO_OLD}</div><div class="wn-sw"><i style="background:#D4F46A"></i><i style="background:#0F4A37"></i><i style="background:#F5922F"></i></div></div>
+          <span class="wn-arrow">${ui('right')}</span>
+          <div class="wn-b now"><span>стало</span><div class="wn-icon">${LOGO}</div><div class="wn-sw"><i style="background:#F47742"></i><i style="background:#2D4FC5"></i><i style="background:#F4D58A"></i></div></div></div>
+        <p class="sx-text">Мандарин, кобальт і масло. Темна тема теж перефарбована.</p>
+        <p class="wn-tip">${ui('spark')}Щоб іконка змінилась на екрані «Додому», видали Planik і додай знову через Safari. Дані лишаться.</p></div>` },
+    { bg: 'tangerine', html: `
+      <div class="sx-mid"><p class="sx-kicker">повтор</p><h2 class="sx-h">Обрані дні тижня</h2>
+        <div class="wn-demo sx-demo"><div class="wd-pick">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map((d, i) => `<span class="wd-dot ${[0, 2, 4].includes(i) ? 'demo-on' : ''}" style="--d:${[0, 2, 4].indexOf(i) * 450 + 500}ms">${d}</span>`).join('')}</div>
+          <p class="wn-cap">Щотижня: Пн, Ср, Пт</p></div>
+        <ol class="wn-steps"><li><span>Натисни <b>+</b> і створи план</span></li><li><span>У «Повтор» обери <b>Обрані дні</b></span></li><li><span>Торкнись кружечків потрібних днів</span></li></ol></div>` },
+    { bg: 'cream', html: `
+      <div class="sx-mid"><p class="sx-kicker">настрій</p><h2 class="sx-h">Як ти сьогодні?</h2>
+        <div class="wn-moods">${MOODS.map((m, i) => `<span style="--d:${i * 70}ms">${moodFace(m.id)}<small>${m.name}</small></span>`).join('')}</div>
+        <ol class="wn-steps"><li><span><b>Зранку і ввечері</b> питання зʼявиться під привітанням</span></li><li><span>Минулий день: торкнись його в календарі</span></li><li><span>Картина місяця й спостереження — у <b>Пульсі</b></span></li></ol></div>` },
+    { bg: 'peach', html: `
+      <div class="sx-mid"><p class="sx-kicker">нова вкладка</p><h2 class="sx-h">Гроші</h2>
+        <div class="wn-money"><svg viewBox="0 0 120 120"><g transform="rotate(-90 60 60)" fill="none" stroke-width="20">
+          <circle cx="60" cy="60" r="44" stroke="#F47742" stroke-dasharray="110 167" class="wn-arc"/><circle cx="60" cy="60" r="44" stroke="#2D4FC5" stroke-dasharray="70 207" stroke-dashoffset="-113" class="wn-arc"/>
+          <circle cx="60" cy="60" r="44" stroke="#F4D58A" stroke-dasharray="50 227" stroke-dashoffset="-186" class="wn-arc"/><circle cx="60" cy="60" r="44" stroke="#161513" stroke-dasharray="35 242" stroke-dashoffset="-239" class="wn-arc"/></g></svg>
+          <div class="wn-cats">${[['basket', 'Продукти'], ['house', 'Житло'], ['cutlery', 'Кафе'], ['bus', 'Транспорт']].map(([i, n], k) => `<span><span class="sb sm c-${['tangerine', 'cobalt', 'butter', 'ink'][k]}">${sticker(i)}</span>${n}</span>`).join('')}</div></div>
+        <ol class="wn-steps"><li><span><b>− Витрата</b> чи <b>+ Дохід</b>: сума, категорія, готово</span></li><li><span>Під діаграмою: ліміти, регулярні платежі, скарбнички, порівняння й історія</span></li><li><span>Купив щось зі списку в Пульсі — Planik запропонує записати витрату</span></li></ol></div>` },
+    { bg: 'ink', html: `
+      <div class="sx-mid"><p class="sx-kicker">дрібниці</p><h2 class="sx-h" style="color:var(--butter)">Де тепер профіль</h2>
+        <div class="wn-nav"><span>${ui('calendar')}Календар</span><span>${ui('tracker')}Трекери</span><i>${ui('plus')}</i><span class="on">${sticker('wallet')}Гроші</span><span>${ui('pulse')}Пульс</span></div>
+        <p class="sx-text">У меню звільнилось місце для «Грошей». Профіль і налаштування відкриваються тапом по аватарці вгорі головного екрана.</p>
+        <p class="sx-text" style="margin-top:12px">Настрій і гроші тепер є і в підсумкових сторіз тижня й місяця.</p></div>` },
+    { bg: 'cobalt', html: `
+      <div class="sx-mid"><h2 class="sx-hero" style="color:var(--butter)">Готово!</h2><p class="sx-text">Почни з того, що цікавіше.</p>
+        <div class="wn-go"><button class="btn btn-acc" data-sx="money">${sticker('wallet')}Відкрити Гроші</button><button class="btn btn-cream" data-sx="close">До календаря</button></div></div>
+      <span class="sx-halves" aria-hidden="true"><i></i><i></i></span>`, onAction: (a, close) => { if (a === 'money') { close(); setTimeout(() => window.dispatchEvent(new CustomEvent('planik:tab', { detail: 'money' })), 320); } } }
   ]
 };
-const vnum = (v) => String(v || '0').split(/[ .-]/).slice(0, 3).map((x) => +x || 0).reduce((a, x) => a * 100 + x, 0);
 
-function slides(fromVer) {
-  const s = C.getState(), days = Object.keys(s.days).length;
-  const keys = Object.keys(DECKS).filter((v) => vnum(v) > vnum(fromVer) && vnum(v) <= vnum(VER)).sort((a, b) => vnum(a) - vnum(b));
-  const body = keys.flatMap((v) => DECKS[v]());
-  const big = keys.includes('1.0.0'), look = keys.includes('1.0.1');
-  return [
-    { bg: 'white', html: `<div class="cluster-wrap">${cluster()}</div><p class="wn-k">оновлення</p><h2 class="wn-h">Bud ${VER}</h2><p class="wn-t">${big ? 'Новий вигляд, простіша структура і сповіщення, які приходять, навіть коли Bud закритий.' : look ? 'Новий вигляд, персонажі, щоденний настрій і зручніші панелі.' : 'Панелі під розмір і витрати, які можна змінити.'}</p>` },
-    ...body,
-    { bg: 'lilac', html: `<div class="wn-face">${bud('proud')}</div><h2 class="wn-h">Усе твоє на місці</h2><p class="wn-t">${days ? `${days} ${C.pl(days, C.W_DAY)} у графіку, роботи, ставки й цілі — на місці.` : 'Можна починати.'}${big ? ' Копія старої версії лишилась на телефоні — «Я → Дані й копія».' : ''}</p>
-      <button class="btn ink wide big" data-wn="end">Подивитись</button>` }
-  ];
-}
+DECKS['1.3.0'] = () => [
+  { bg: 'cobalt', html: `
+    <div class="sx-top"><span class="sx-word">planik</span></div>
+    <div class="sx-mid"><p class="sx-kicker">оновлення 1.3</p><h2 class="sx-hero" style="color:var(--butter)">Що нового</h2>
+      <p class="sx-text">Статуси подій, передбачення дня, колесо балансу і заплановані покупки.</p></div>
+    <span class="sx-halves" aria-hidden="true"><i></i><i></i></span>` },
+  { bg: 'cream', html: `
+    <div class="sx-mid"><p class="sx-kicker">календар</p><h2 class="sx-h">Події мають статус</h2>
+      <div class="wn-evs">
+        <div class="wn-ev past"><b>Ранкова пробіжка</b><span class="tag st-past">Завершено</span></div>
+        <div class="wn-ev active"><span class="ev-now wn-run" aria-hidden="true"><i></i></span><b>Прогулянка з Олею</b><span class="tag now"><i></i>В процесі</span></div>
+        <div class="wn-ev"><b>Кіно о 19:00</b><span class="tag">Заплановано</span></div>
+        <div class="wn-ev cx"><b>Зустріч з орендодавцем</b><span class="tag st-cx">Скасовано</span></div></div>
+      <ol class="wn-steps"><li><span>Подія, що йде зараз, поступово заповнюється лінією часу</span></li><li><span>Минулі тьмяніють і стають «Завершено»</span></li><li><span>Відкрий подію → <b>Скасувати</b>: вона лишиться в календарі, але без нагадувань</span></li></ol></div>` },
+  { bg: 'ink', html: `
+    <div class="sx-mid"><p class="sx-kicker">щодня</p><h2 class="sx-h" style="color:var(--butter)">Передбачення дня</h2>
+      <div class="wn-orb"><span class="orb-mini" aria-hidden="true"><i></i><i></i><i></i></span></div>
+      <ol class="wn-steps"><li><span>Торкнись картки <b>Передбачення дня</b> на головному</span></li><li><span><b>Струсни телефон</b> — куля спалахне і покаже передбачення</span></li><li><span>Одне на день, без переобрання. Минулі живуть у днях календаря</span></li></ol></div>` },
+  { bg: 'butter', html: `
+    <div class="sx-mid"><p class="sx-kicker">пульс</p><h2 class="sx-h">Колесо балансу</h2>
+      <div class="sx-wheel">${wheelSvg({ health: 7, work: 8, money: 5, love: 6, people: 9, growth: 7, rest: 4, home: 6 }, { size: 220 })}</div>
+      <ol class="wn-steps"><li><span>Раз на місяць оціни вісім сфер від 1 до 10</span></li><li><span>Забудеш — після 25-го прийде нагадування</span></li><li><span>Минулі колеса — кнопка <b>Минулі</b></span></li></ol></div>` },
+  { bg: 'peach', html: `
+    <div class="sx-mid"><p class="sx-kicker">гроші</p><h2 class="sx-h">Покупки з календаря</h2>
+      <div class="wn-buy"><span class="sb sm c-sand">${sticker('bag')}</span><span class="grow"><b>Нові кросівки</b><span>12 грудня · план 2 400</span></span><span class="pill-when">Куплено</span></div>
+      <ol class="wn-steps"><li><span>Подія в категорії <b>Покупки</b> тепер має поле <b>Сума</b></span></li><li><span>Вона зʼявиться в «Грошах» у запланованих, а баланс покаже, скільки лишиться</span></li><li><span>Скарбнички тепер гортаються рядком, «+» — у кінці</span></li></ol></div>` },
+  { bg: 'cobalt', html: `
+    <div class="sx-mid"><h2 class="sx-hero" style="color:var(--butter)">Готово!</h2><p class="sx-text">Почни з передбачення на сьогодні.</p>
+      <div class="wn-go"><button class="btn btn-acc" data-sx="oracle"><span class="orb-mini" aria-hidden="true"><i></i><i></i><i></i></span>Відкрити передбачення</button><button class="btn btn-cream" data-sx="close">Пізніше</button></div></div>
+    <span class="sx-halves" aria-hidden="true"><i></i><i></i></span>`, onAction: (a, close) => { if (a === 'oracle') { openOracle(() => window.dispatchEvent(new CustomEvent('planik:refresh'))); close(); } } }
+];
 
+const vnum = (v) => (v || '0').split('.').map(Number).reduce((a, n) => a * 1000 + (n || 0), 0);
+
+/** after an update: play decks newer than the last one seen */
 export function maybeWhatsNew() {
-  const s = C.getState();
-  if (!s.onb || s.wnv === VER) return;
-  const from = s.wasV ? '0.9' : s.wnv;
-  if (!from) { s.wnv = VER; save(); return; } // brand new person — nothing to compare with
-  showWhatsNew(false, from);
+  const st = getState();
+  if (!st.user.onboarded) return;
+  const seen = st.app && st.app.seen ? st.app.seen : '1.1.0'; // everyone before 1.2 had no record
+  if (vnum(seen) >= vnum(VERSION)) return;
+  showWhatsNew({ from: seen });
 }
 
-export function showWhatsNew(manual = false, from) {
-  const s = C.getState();
-  const L = slides(manual ? '1.0.0' : (from || s.wnv || '0.9'));
-  let i = 0, t0 = 0, el0 = 0, paused = false, raf = 0;
-  const DUR = 7000;
-  const el = document.createElement('div');
-  el.className = 'wn';
-  el.innerHTML = `<div class="wn-bars">${L.map(() => '<i><b></b></i>').join('')}</div><button class="wn-x" aria-label="Закрити">${ic('close')}</button><div class="wn-stage"></div>
-    <button class="wn-nav p" aria-label="Назад"></button><button class="wn-nav n" aria-label="Далі"></button>`;
-  document.body.append(el);
-  document.documentElement.classList.add('locked');
-  const bars = [...el.querySelectorAll('.wn-bars b')], stage = el.querySelector('.wn-stage');
-  const show = (n) => { i = n; el0 = 0; el.dataset.bg = L[i].bg; stage.innerHTML = `<section class="wn-s">${L[i].html}</section>`; bars.forEach((b, k) => { b.style.width = k < i ? '100%' : '0'; }); t0 = performance.now(); };
-  const close = () => { cancelAnimationFrame(raf); el.classList.add('out'); setTimeout(() => { el.remove(); document.documentElement.classList.remove('locked'); }, 300); const st = C.getState(); st.wnv = VER; delete st.wasV; save(); };
-  const loop = (now) => { if (!paused && i < L.length - 1) el0 += now - t0; t0 = now; bars[i].style.width = i === L.length - 1 ? '100%' : Math.min(100, el0 / DUR * 100) + '%'; if (el0 >= DUR) show(i + 1); raf = requestAnimationFrame(loop); };
-  let down = 0, y0 = 0;
-  el.addEventListener('pointerdown', (e) => { if (e.target.closest('button:not(.wn-nav)')) return; down = Date.now(); y0 = e.clientY; paused = true; });
-  el.addEventListener('pointerup', (e) => {
-    paused = false; if (!down) return; const long = Date.now() - down > 350; down = 0;
-    if (e.clientY - y0 > 90) return close(); if (long) return;
-    if (e.target.closest('.wn-nav.p')) { haptic(); show(Math.max(0, i - 1)); }
-    else if (e.target.closest('.wn-nav.n')) { haptic(); if (i < L.length - 1) show(i + 1); else close(); }
-  });
-  el.querySelector('.wn-x').onclick = close;
-  el.addEventListener('click', (e) => { if (e.target.closest('[data-wn="end"]')) close(); });
-  show(0); raf = requestAnimationFrame(loop);
+export function showWhatsNew({ from = '', replay = false } = {}) {
+  const all = Object.keys(DECKS).filter((v) => vnum(v) <= vnum(VERSION)).sort((a, b) => vnum(a) - vnum(b));
+  const versions = replay ? all.slice(-1) : all.filter((v) => vnum(v) > vnum(from));
+  const slides = versions.flatMap((v) => DECKS[v]());
+  const done = () => update((s) => { s.app = { ...(s.app || {}), seen: VERSION }; });
+  if (!slides.length) return done();
+  playDeck(slides, { label: 'Що нового в Planik', onClose: done });
 }
